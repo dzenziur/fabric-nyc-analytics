@@ -1,40 +1,51 @@
-# NYC Analytics
+<h1 align="center">NYC Analytics</h1>
 
-> Unified analytics platform on **Microsoft Fabric** integrating NYC Taxi mobility, OpenAQ air quality, World Bank GDP, ECB FX rates, and Open-Meteo weather data — built on a medallion architecture (Bronze → Silver → Gold) with Power BI dashboards on top.
->
-> Built end-to-end — Terraform-provisioned workspace, parallelised PySpark ingestion of **~200M taxi trips** across **5 data sources**, a twice-daily orchestrator, a Direct Lake star-schema model with Row-Level Security, and an external Docker stack (Grafana + Telegram data-quality bot + Power Automate).
-
-![Microsoft Fabric](https://img.shields.io/badge/Microsoft%20Fabric-Lakehouse%20%2B%20Warehouse-blue)
-![Medallion](https://img.shields.io/badge/Architecture-Medallion-orange)
-![Power BI](https://img.shields.io/badge/Power%20BI-Direct%20Lake-yellow)
-![PySpark](https://img.shields.io/badge/PySpark-Notebooks-red)
-![Status](https://img.shields.io/badge/Status-Feature%20Complete-success)
-[![Report PDF](https://img.shields.io/badge/Report-PDF-EC1C24)](docs/NYC%20Analytics.pdf)
+<p align="center">
+  <strong>An end-to-end data platform on Microsoft Fabric, built to answer one question: does busier taxi traffic mean dirtier air in New York?</strong><br>
+  Five public sources, no two in the same format or cadence, land in a medallion lakehouse and come out as a four-page Power BI report over a star schema.
+</p>
 
 ---
 
-## Overview
+## What it produces
 
-The platform answers **four cross-domain analytical questions**:
+A four-page Power BI report over the warehouse. The first page answers the question; the other three are supporting views, one per theme. Every page has a year slicer over 2021 to 2026, and each is shown below for a different year. All four as a PDF: [`docs/NYC Analytics.pdf`](docs/NYC%20Analytics.pdf).
 
-1. How does taxi traffic intensity relate to NYC air quality (PM2.5 / NO₂ / O₃)?
-2. Which zones and times of day show the strongest link between taxi demand and pollution peaks?
-3. What is average revenue per trip in USD vs EUR, and how does FX fluctuation affect it?
-4. Over multiple years, do we see mobility / economic growth at the expense of environmental quality?
+### ① Correlation
 
-All five data sources land in a single Fabric workspace, are cleaned through PySpark notebooks, and surface in a 4-page Power BI report. Three external integrations sit on top: a Grafana weather dashboard backed by InfluxDB, a Telegram Great Expectations report bot, and a Power Automate flow that exports a monthly Gold slice to Dropbox and fans it out to e-mail + a mobile push.
+**No link found: busier taxi months are not dirtier months.** For 2023 the correlation is **0.228** with NO₂, **0.058** with PM2.5 and **&minus;0.020** with ozone, where 1.0 would mean they rise and fall together. Bars are trips, lines are pollutants.
 
----
+That is a result about *this* comparison, not about traffic and air in general — [what it cannot see](#what-this-cannot-show).
 
-## Dashboard previews
+![Correlation page: monthly taxi trips as bars against average PM2.5, NO2 and ozone as lines, with correlation coefficients above](docs/img/powerbi_correlation.png)
 
-| Mobility | Air Quality |
-|:---:|:---:|
-| ![Mobility](docs/img/powerbi_mobility.png)<br/><sub>Trips, revenue & average fare with year-over-year KPIs; daily trips trend and top pickup zones</sub> | ![Air Quality](docs/img/powerbi_air_quality.png)<br/><sub>PM2.5 / NO₂ / O₃ against WHO limits; Azure Maps station map and daily pollutant trends</sub> |
-| **Correlation** | **Economic Impact** |
-| ![Correlation](docs/img/powerbi_correlation.png)<br/><sub>Pearson correlation between taxi demand and each pollutant; trips-vs-pollution combo chart</sub> | ![Economic Impact](docs/img/powerbi_economic_impact.png)<br/><sub>Revenue in USD vs EUR, average fare, share of US GDP, and USD/EUR FX over time</sub> |
+### ② Mobility
 
-**Report (static PDF export): [`docs/NYC Analytics.pdf`](docs/NYC%20Analytics.pdf)** · visual breakdown in [`docs/architecture.md`](docs/architecture.md#power-bi-report-nyc-analytics).
+**2022 was a recovery year: 39M trips and $575.86M of revenue, up 28% and 40.7% on 2021.** Where and when they happen — the ten busiest pickup zones, headline totals against the previous year, and every day of the year as a line. JFK Airport and the Upper East Side are the busiest pickups, and the daily line carries a clear weekly rhythm.
+
+![Mobility page: top pickup zones, trip and revenue totals, and a daily trips line for 2022](docs/img/powerbi_mobility.png)
+
+### ③ Air quality
+
+**In 2025 only NO₂ breaches the WHO guidelines: 30.62 µg/m³ against a limit of 25.** How clean the air actually is — the dirtiest monitoring stations, every monitor in the region on an Azure Maps view, and daily pollutant lines against those guidelines. PM2.5 (8.50) and ozone (53.78) stay well inside, hence one red card and two green.
+
+![Air quality page: worst stations by PM2.5, a map of monitoring stations around New York, and daily pollutant trends](docs/img/powerbi_air_quality.png)
+
+### ④ Economic impact
+
+**The same revenue in two currencies, so exchange-rate movement is visible rather than hidden.** What the trade is worth — revenue per year in dollars and euros, US GDP for scale, and the USD/EUR rate underneath. 2023 took $735.60M, up 27.7% on the year before.
+
+![Economic impact page: taxi revenue in USD and EUR by year, US GDP, revenue as a share of GDP, and the USD to EUR rate](docs/img/powerbi_economic_impact.png)
+
+## What this cannot show
+
+Three limits on the correlation page, and all three sit in the model rather than in the chart:
+
+- **No shared geography.** OpenAQ stations and TLC taxi zones are different systems with no common key, and reverse-geocoding sensor coordinates onto zone polygons is not implemented. The comparison is therefore **city-wide**, not zone against zone.
+- **Taxis are a slice of traffic,** not traffic itself, so a real effect could be diluted beyond detection.
+- **Weather is not in the model.** Wind, rain and sunlight are major drivers of day-to-day pollutant levels, and Open-Meteo data is ingested and cleaned into Silver — but it was promoted to Grafana rather than to Gold, so it cannot be held constant here.
+
+Holding weather constant would mean a weather dimension in the warehouse and a model that controls for it, not a different visual. That is the honest next step, and it is why the page is read as *no link found in this comparison* rather than as a finding about traffic and air quality.
 
 ---
 
@@ -72,150 +83,137 @@ flowchart LR
     GLD -. monthly .-> PA
 ```
 
-**The Fabric workspace — all platform items:**
+| Layer | Rule it obeys |
+|---|---|
+| **Bronze** | Raw data lands and is never edited again, so cleaning can always be redone from the original. |
+| **Silver** | Owns every correction: deduplication, type casting, unit conversion, standardisation. |
+| **Gold** | A star schema in the warehouse, shaped for queries rather than for storage. |
 
-![Workspace](docs/img/workspace_overview.png)
+## What goes through it
 
-Architectural decisions (Why X over Y) documented in [`docs/architecture.md`](docs/architecture.md).
+Five sources and six feeds, through four ingestion patterns, because no single one fits all of them.
 
----
+| Source | Format | Ingested by | Cadence | Bronze rows |
+|---|---|---|---|---|
+| NYC Taxi (TLC) | Parquet, 63 files | Data Factory pipeline | Monthly | **209,840,160** |
+| OpenAQ measurements | JSON API + S3 archive | PySpark notebook, `boto3` | Daily | 2,402,054 |
+| OpenAQ locations | JSON API | PySpark notebook | Daily | 24,543 |
+| Open-Meteo weather | JSON API | PySpark notebook | Hourly | 8,760 |
+| ECB FX rates | CSV API | Dataflow Gen2 | Daily | 7,071 |
+| World Bank GDP | JSON API | Dataflow Gen2 | Yearly | 6,916 |
+
+**Cleaning is visible in the numbers.** 209.8M raw taxi rows become **201.4M** in Silver, and 2.40M air-quality readings become **1.66M** — rows that failed validation never reach Gold. Gold then aggregates to `FactTaxiDaily` (432,403 rows) and `FactAirQualityDaily` (76,792), with `DimDate`, `DimZone`, `DimFX` and `DimGDP` around them.
+
+Full table-by-table counts: [`docs/architecture.md`](docs/architecture.md#key-numbers).
+
+## Data model and security
+
+Two fact tables around shared dimensions, served to Power BI through a Direct Lake semantic model.
+
+![The star schema semantic model, with fact tables surrounded by shared dimensions](docs/img/semantic_model.png)
+
+Row-Level Security limits each dispatcher role to its own service zone, so two people opening the same report see different rows.
+
+![Row-Level Security roles defined on the semantic model](docs/img/rls_security_roles.png)
 
 ## Orchestration
 
-A single Data Factory pipeline (`pl_master_orchestrator`) drives the whole platform — parallel Bronze ingestion + Dataflows, then Silver, then Gold — parameterised by year range and `force_refresh`. It runs both as a one-off **6-year backfill (2021–2026)** and as **twice-daily incremental loads** (MERGE on watermarks) — incremental mode reprocesses only recent partitions, so scheduled runs stay fast and light.
+One pipeline, `pl_master_orchestrator`, runs Bronze ingestion in parallel, then Silver, then Gold.
 
-![Master orchestrator pipeline](docs/img/pl_master_orchestrator_design.png)
+![The master orchestrator pipeline as designed in Data Factory](docs/img/pl_master_orchestrator_design.png)
 
-Run timings and incremental-mode behaviour: see [`docs/how_to_run.md`](docs/how_to_run.md).
+It serves two jobs from the same definition, switched by a single `force_refresh` flag that cascades to every notebook:
 
----
+- **Backfill** — a one-off rebuild of 2021 to 2026, roughly 10 to 15 minutes.
+- **Incremental** — twice daily, typically **1 to 2 minutes**, because each table knows its own way to catch up: a watermark and `MERGE INTO` for air quality, a partition diff for taxi trips, and a seven-day re-aggregation window for the fact tables so late-arriving data and a missed run both heal themselves.
 
-## Data model & security
+Small dimensions are simply overwritten each run: the bookkeeping would cost more than it saves.
 
-A **star schema** in the Fabric Warehouse, served through a **Direct Lake** semantic model. Row-Level Security restricts each dispatcher role to its own service zone.
+## Engineering decisions
 
-**Star-schema semantic model**
+The ones a reviewer tends to ask about. All thirteen, with the alternatives that were rejected, are in [`docs/architecture.md`](docs/architecture.md#architectural-decisions).
 
-![Semantic model](docs/img/semantic_model.png)
+| Decision | What was chosen | Why |
+|---|---|---|
+| Reading a public S3 bucket from Fabric Spark | `boto3` with unsigned requests, parallelised with `ThreadPoolExecutor`, then handed to Spark | Fabric Spark hardcodes its AWS credential chain and will not accept an anonymous provider, so `spark.read.csv("s3a://...")` cannot read a public bucket at all. Going through the Python layer bypasses S3A entirely. |
+| Writing Gold idempotently | Read, filter out the target range, union the fresh rows, overwrite | `synapsesql` offers only append or full overwrite. Append duplicates every row on a re-run; full overwrite erases every year outside the current range. This is the only option that can be run twice safely. |
+| One pipeline or two | One orchestrator with a cascading `force_refresh` | Two orchestrators were rejected: the requirement was a frequency, not two separate schedules. Delta Change Data Feed was rejected as over-engineered at this scale. |
+| API ingestion vs file ingestion | Dataflow Gen2 for APIs, Copy Activity for files | Power Query handles JSON pagination natively; Copy Activity is built for large binary transfers. Using one tool for both would cost more than it saves. |
+| Gold shape | Star schema, not a flat table | Measures separate from attributes, additive across any dimension, and a new fact table can reuse `DimDate` and `DimZone`. |
 
-**Row-Level Security**
+## Beyond Fabric
 
-![RLS roles](docs/img/rls_security_roles.png)
+Three integrations read from the Fabric SQL endpoint and run locally under Docker Compose. Nothing writes back: Fabric stays the source of truth.
 
----
+<table>
+<tr>
+<td width="50%">
+<img src="docs/img/grafana_weather.png" alt="A Grafana dashboard of New York weather measurements">
+<br><sub><strong>Grafana</strong> over InfluxDB for weather, because a time series at this granularity belongs in a time-series database rather than in the semantic model.</sub>
+</td>
+<td width="50%">
+<img src="docs/img/telegram_report.png" alt="A Telegram message containing a Great Expectations data quality report">
+<br><sub><strong>A Telegram bot</strong> posts Great Expectations results, so a failed expectation arrives as a notification instead of waiting in a log.</sub>
+</td>
+</tr>
+</table>
 
-## External integrations (local Docker stack)
+**Power Automate** takes a monthly Gold slice exported to Dropbox and fans it out to e-mail and a phone notification — the flow, and the message it sends.
 
-Three integrations read from the Fabric SQL endpoint and run locally via Docker Compose.
+<p align="center">
+<img src="docs/img/power_automate_flow.png" alt="The Power Automate flow that picks up the exported file and fans it out" width="230">
+</p>
 
-**Grafana — weather dashboard (InfluxDB)**
-
-![Grafana](docs/img/grafana_weather.png)
-
-**Telegram — Great Expectations data-quality bot**
-
-![Telegram](docs/img/telegram_report.png)
-
-**Power Automate — monthly export (e-mail + mobile push)**
-
-![Power Automate flow](docs/img/power_automate_flow.png)
-
-![Power Automate email](docs/img/power_automate_email.png)
-
----
+![The e-mail the Power Automate flow sends, carrying the monthly slice](docs/img/power_automate_email.png)
 
 ## Tech stack
 
 | Layer | Tooling |
 |---|---|
-| Lakehouse / Warehouse | Microsoft Fabric (OneLake, Delta Lake, T-SQL) |
-| ETL | PySpark notebooks, Data Factory pipelines, Dataflows Gen2 |
-| Modeling | Star schema in Fabric Warehouse, Direct Lake semantic model |
-| BI | Power BI (4 pages, DAX measures, RLS, Azure Maps) |
-| IaC | Terraform (workspace, lakehouses, warehouse) |
-| External stack | Docker Compose (InfluxDB + Grafana + Python app); Dropbox + Power Automate (e-mail + mobile push) |
-| Data quality | Great Expectations + Telegram bot |
-| CI | Fabric Git integration (notebook + report sync) |
+| Lakehouse and warehouse | Microsoft Fabric — OneLake, Delta Lake, T-SQL |
+| Ingestion and ETL | PySpark notebooks, Data Factory pipelines, Dataflows Gen2, `boto3` |
+| Modelling | Star schema in the Fabric Warehouse, Direct Lake semantic model |
+| BI | Power BI — four pages, DAX measures, Row-Level Security, Azure Maps |
+| Infrastructure as code | Terraform — workspace, lakehouses, warehouse |
+| External stack | Docker Compose — InfluxDB, Grafana, a Python app; Dropbox and Power Automate |
+| Data quality | Great Expectations, reported through a Telegram bot |
+| Source control | Fabric Git integration for notebooks and the report |
 
----
+<details>
+<summary><strong>Running it</strong></summary>
 
-## Data sources
+**Fabric.** Clone the repository and push it to your own, then in the Fabric UI open **Workspace → Source control → Update all** and run `pl_master_orchestrator`. Service-principal setup is in [`docs/how_to_run.md`](docs/how_to_run.md).
 
-| Source | Format | Ingestion tool | Frequency |
-|---|---|---|---|
-| NYC Taxi (TLC) | Parquet, monthly | Data Factory Pipeline (`pl_ingest_nyc_taxi`) | Monthly (~2-month lag) |
-| OpenAQ Air Quality | JSON API + S3 archive | PySpark Notebook (`bronze_ingest_openaq_*`) | Daily |
-| World Bank GDP | JSON API | Dataflow Gen2 (`df_worldbank_gdp`) | Yearly |
-| ECB FX rates | CSV API | Dataflow Gen2 (`df_ecb_fx`) | Daily |
-| Open-Meteo Weather | JSON API | PySpark Notebook (`bronze_ingest_weather`) | Hourly |
+**The Docker stack.** It needs a reachable Fabric SQL endpoint and a `.env`; see the same document.
 
-Full data dictionary: [`docs/data_dictionary.md`](docs/data_dictionary.md).
-
----
-
-## Quick start
-
-### Fabric
-
-```bash
-# Clone & push
-git clone <repo>
-cd nyc-analytics
-
-# In Fabric UI: Workspace → Source control → Update all
-# Then trigger the platform:
-pl_master_orchestrator → Run
+```sh
+make build               # build the app image
+make up                  # influxdb + grafana + app + telegram bot
+make weather-sync-once   # one Fabric to InfluxDB sync
+make ge-report           # run Great Expectations and print the report
+make export-json         # export a monthly Gold slice, which triggers Power Automate
 ```
 
-### Local stack (Docker)
+Grafana is then on `http://localhost:3000` and InfluxDB on `http://localhost:8086`. `make help` lists every command.
 
-```bash
-make build           # build app image
-make up              # start influxdb + grafana + app + telegram bot
-make weather-sync-once   # one-shot Fabric → InfluxDB sync
-make ge-report           # run Great Expectations, print report
-make export-json         # export a Gold monthly slice → Dropbox (Power Automate trigger)
-```
+</details>
 
-- Grafana: <http://localhost:3000>
-- InfluxDB: <http://localhost:8086>
-- Telegram bot: send `/report` to your configured bot
-- Power Automate: `make export-json` → e-mail + mobile push for the latest month
-
-Full setup (Service Principal, BotFather, `.env`): [`docs/how_to_run.md`](docs/how_to_run.md).
-
----
-
-## Project structure
+<details>
+<summary><strong>What is in the repository</strong></summary>
 
 ```
-fabric/       Fabric workspace items — pipelines, dataflows, notebooks, warehouse, semantic model, Power BI report
-              Synced via Fabric Git integration
-app/          External Python CLI dispatcher (weather-sync, ge-report, Telegram bot)
-              Single Docker image, three docker-compose services
-terraform/    IaC: workspace, lakehouses, warehouse
-grafana/      Provisioned datasource + dashboards
-docs/         Architecture, data dictionary, how-to-run, screenshots, report PDF
-Makefile      Compose + IaC shortcuts (`make help`)
+fabric/      Fabric items: pipelines, dataflows, notebooks, warehouse, semantic model, report
+app/         Python CLI behind the three integrations, one image, three compose services
+terraform/   Workspace, lakehouses and warehouse as code
+grafana/     Datasource and dashboards, provisioned
+docs/        Architecture, data dictionary, how to run, screenshots, report PDF
 ```
-
----
-
-## Documentation
 
 | Question | Document |
 |---|---|
-| What's the architecture? Why this design? | [`docs/architecture.md`](docs/architecture.md) |
-| What columns are in each table? | [`docs/data_dictionary.md`](docs/data_dictionary.md) |
-| How do I run it end-to-end? | [`docs/how_to_run.md`](docs/how_to_run.md) |
-| What Fabric items exist? | [`fabric/README.md`](fabric/README.md) |
+| What is the architecture, and why this one? | [`docs/architecture.md`](docs/architecture.md) |
+| What is in each table? | [`docs/data_dictionary.md`](docs/data_dictionary.md) |
+| How do I run it end to end? | [`docs/how_to_run.md`](docs/how_to_run.md) |
+| Which Fabric items exist? | [`fabric/README.md`](fabric/README.md) |
 
----
-
-## Key principles
-
-- **Bronze is immutable** — raw data is never modified after landing
-- **Silver owns cleaning** — all deduplication, normalization, and type casting happens here
-- **Fabric is the source of truth** — external Docker stack reads from it; nothing flows back
-- **Fail loudly** — pipelines raise on bad data instead of silent skips
-- **Document decisions** — every non-obvious architectural choice has a "Why" entry in `docs/architecture.md`
+</details>
