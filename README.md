@@ -1,6 +1,8 @@
 # NYC Analytics
 
 > ## Does busier taxi traffic mean dirtier air in New York?
+>
+> We cleaned **210 million taxi trips** and **2.4 million air-quality readings** into one model and compared them month by month, city-wide. They barely move together: for 2023 the correlation is **0.228** with NO₂, **0.058** with PM2.5 and **−0.020** with ozone, where 1.0 would mean they rise and fall as one. So taxi volume is not what sets New York's air quality. Weather does far more to it day to day, and holding weather constant is the one thing this model cannot yet do.
 
 An end-to-end data platform on Microsoft Fabric built to answer that: five public sources, a medallion lakehouse, a star schema, and a four-page Power BI report.
 
@@ -8,37 +10,23 @@ An end-to-end data platform on Microsoft Fabric built to answer that: five publi
 
 ## What it produces
 
-A four-page Power BI report over the warehouse. The first page answers the question; the other three are supporting views, one per theme. The data covers 2021 to 2026, and each page below is shown for the year its text names. The [report as a PDF](docs/NYC%20Analytics.pdf) carries all four pages unfiltered, so its totals span every year rather than the one quoted here.
+A four-page Power BI report over the warehouse. The first page answers the question; the other three are supporting views, one per theme. The data covers 2021 to 2026; each screenshot below is filtered to a single year. All four pages as a [PDF](docs/NYC%20Analytics.pdf), unfiltered across every year.
 
-### ① Correlation
-
-**No link found: busier taxi months are not dirtier months.** For 2023 the correlation is **0.228** with NO₂, **0.058** with PM2.5 and **&minus;0.020** with ozone, where 1.0 would mean they rise and fall together. Bars are trips, lines are pollutants.
+### ① Correlation — monthly taxi trips against PM2.5, NO₂ and ozone, with correlation coefficients
 
 ![Correlation page: monthly taxi trips as bars against average PM2.5, NO2 and ozone as lines, with correlation coefficients above](docs/img/powerbi_correlation.png)
 
-**Why that is a weaker test than it looks.** Three limits, and all three sit in the model rather than in the chart:
+**What the comparison cannot see.** OpenAQ stations and TLC zones share no key, so this is city-wide rather than zone by zone; taxis are a slice of traffic, not traffic itself; and weather, the strongest driver of daily pollutant levels, is cleaned into Silver but never promoted to Gold, so it cannot be held constant.
 
-- **No shared geography.** OpenAQ stations and TLC taxi zones are different systems with no common key, and reverse-geocoding sensor coordinates onto zone polygons is not implemented. The comparison is therefore **city-wide**, not zone against zone.
-- **Taxis are a slice of traffic,** not traffic itself, so a real effect could be diluted beyond detection.
-- **Weather is not in the model.** Wind, rain and sunlight are major drivers of day-to-day pollutant levels, and Open-Meteo data is ingested and cleaned into Silver — but it was promoted to Grafana rather than to Gold, so it cannot be held constant here.
-
-Holding weather constant would mean a weather dimension in the warehouse and a model that controls for it, not a different visual. That is the honest next step, and it is why the page is read as *no link found in this comparison* rather than as a finding about traffic and air quality.
-
-### ② Mobility
-
-**2022 was a recovery year: 39M trips and $575.86M of revenue, up 28% and 40.7% on 2021.** Where and when they happen — the ten busiest pickup zones, headline totals against the previous year, and every day of the year as a line. JFK Airport and the Upper East Side are the busiest pickups, and the daily line carries a clear weekly rhythm.
+### ② Mobility — top pickup zones, headline totals, daily trips trend
 
 ![Mobility page: top pickup zones, trip and revenue totals, and a daily trips line for 2022](docs/img/powerbi_mobility.png)
 
-### ③ Air quality
-
-**In 2025 only NO₂ breaches the WHO 24-hour guideline: 30.62 µg/m³ against a limit of 25.** How clean the air actually is — the dirtiest monitoring stations, every monitor in the region on an Azure Maps view, and daily pollutant lines against those guidelines. PM2.5 (8.50) and ozone (53.78) stay well inside, hence one red card and two green.
+### ③ Air quality — top stations by average, a monitor map, daily pollutant trends
 
 ![Air quality page: worst stations by PM2.5, a map of monitoring stations around New York, and daily pollutant trends](docs/img/powerbi_air_quality.png)
 
-### ④ Economic impact
-
-**The same revenue in two currencies, so exchange-rate movement is visible rather than hidden.** What the trade is worth — revenue per year in dollars and euros, US GDP for scale, and the USD/EUR rate underneath. 2023 took $735.60M, up 27.7% on the year before.
+### ④ Economic impact — revenue in dollars and euros, US GDP, the USD/EUR rate
 
 ![Economic impact page: taxi revenue in USD and EUR by year, US GDP, revenue as a share of GDP, and the USD to EUR rate](docs/img/powerbi_economic_impact.png)
 
@@ -113,30 +101,20 @@ The ones a reviewer tends to ask about. All thirteen, with the alternatives that
 | API ingestion vs file ingestion | Dataflow Gen2 for APIs, Copy Activity for files | Power Query handles JSON pagination natively; Copy Activity is built for large binary transfers. Using one tool for both would cost more than it saves. |
 | Gold shape | Star schema, not a flat table | Measures separate from attributes, additive across any dimension, and a new fact table can reuse `DimDate` and `DimZone`. |
 
-The S3 row, as it actually looks in `bronze_ingest_openaq_measurements`:
-
-```python
-s3 = boto3.client(
-    "s3",
-    config=Config(
-        signature_version=UNSIGNED,              # skip credential signing entirely
-        max_pool_connections=STATION_WORKERS * MAX_WORKERS,   # 8 x 16 = 128 concurrent GETs
-    ),
-    region_name="us-east-1",
-)
-```
-
-The default pool of 10 would queue those requests and warn; sizing it to the worker product is what makes the parallel fetch actually parallel.
-
 ## Data model and security
 
 Two fact tables around shared dimensions, served to Power BI through a Direct Lake semantic model — Power BI reads the Delta files in OneLake directly, with no import and no scheduled refresh.
 
 ![The star schema semantic model, with fact tables surrounded by shared dimensions](docs/img/semantic_model.png)
 
-Row-Level Security limits each dispatcher role to its own service zone, so two people opening the same report see different rows.
+<details>
+<summary><strong>Row-Level Security</strong></summary>
+
+Each dispatcher role is limited to its own service zone, so two people opening the same report see different rows.
 
 ![Row-Level Security roles defined on the semantic model](docs/img/rls_security_roles.png)
+
+</details>
 
 ## Orchestration
 
@@ -147,48 +125,46 @@ One pipeline, `pl_master_orchestrator`, runs Bronze ingestion in parallel, then 
 It serves two jobs from the same definition, switched by a single `force_refresh` flag that cascades to every notebook:
 
 - **Backfill** — a one-off rebuild of 2021 to 2026, roughly 10 to 15 minutes.
-- **Incremental** — twice daily, typically **1 to 2 minutes**, because each table knows its own way to catch up: a watermark and `MERGE INTO` for air quality, a partition diff for taxi trips, and a seven-day re-aggregation window for the fact tables so late-arriving data and a missed run both heal themselves.
-
-Small dimensions are simply overwritten each run: the bookkeeping would cost more than it saves.
+- **Incremental** — twice daily, typically **1 to 2 minutes**. Each table catches up its own way: a watermark and `MERGE INTO` for air quality, a partition diff for taxi trips, a seven-day re-aggregation window for the fact tables so late data and missed runs heal themselves.
 
 ## Beyond Fabric
 
-Three integrations read from the Fabric SQL endpoint and run locally under Docker Compose. Nothing writes back: Fabric stays the source of truth.
+Three integrations read from the Fabric SQL endpoint under Docker Compose. Nothing writes back: Fabric stays the source of truth.
 
-**Grafana** over InfluxDB for weather, because a time series at this granularity belongs in a time-series database rather than in the semantic model.
+- **Telegram** delivers the data-quality report after every run.
+- **Grafana** carries the weather series over InfluxDB, where a time series this granular belongs rather than in the semantic model.
+- **Power Automate** sends the monthly slice to e-mail and to the phone.
 
 ![A Grafana dashboard of New York weather measurements](docs/img/grafana_weather.png)
 
 <table>
 <tr>
-<td width="40%">
-<img src="docs/img/telegram_report.png" alt="A Telegram message containing a Great Expectations data quality report">
-<br><sub><strong>A Telegram bot</strong> posts the Great Expectations run, so a failed expectation arrives as a notification instead of waiting in a log.</sub>
+<td width="45%" valign="top">
+<img src="docs/img/telegram_report.png" width="100%" alt="A Telegram message containing a Great Expectations data quality report">
+<br><sub>The Great Expectations run, as it arrives in Telegram.</sub>
 </td>
-<td width="60%">
-<img src="docs/img/power_automate_email.png" alt="The e-mail the Power Automate flow sends, carrying the monthly slice">
-<br><sub><strong>Power Automate</strong> picks up a monthly Gold slice from Dropbox and fans it out to e-mail and a phone notification.</sub>
+<td width="35%" valign="top">
+<img src="docs/img/power_automate_email.png" width="100%" alt="The e-mail the Power Automate flow sends, carrying the monthly slice">
+<br><sub>The monthly slice, as it arrives by e-mail.</sub>
+</td>
+<td width="20%" valign="top">
+<img src="docs/img/power_automate_flow.png" width="100%" alt="The Power Automate flow that picks up the exported file and fans it out">
+<br><sub>The flow: pick up, parse, build the table, send both.</sub>
 </td>
 </tr>
 </table>
-
-<p align="center">
-<img src="docs/img/power_automate_flow.png" alt="The Power Automate flow that picks up the exported file and fans it out" width="220">
-<br><sub>The flow itself: pick up the file, parse the JSON, build the table, send both.</sub>
-</p>
 
 ## Tech stack
 
 | Layer | Tooling |
 |---|---|
-| Lakehouse and warehouse | Microsoft Fabric — OneLake, Delta Lake, T-SQL |
-| Ingestion and ETL | PySpark notebooks, Data Factory pipelines, Dataflows Gen2, `boto3` |
-| Modelling | Star schema in the Fabric Warehouse, Direct Lake semantic model |
-| BI | Power BI — four pages, DAX measures, Row-Level Security, Azure Maps |
-| Infrastructure as code | Terraform — workspace, lakehouses, warehouse |
-| External stack | Docker Compose — InfluxDB, Grafana, a Python app; Dropbox and Power Automate |
-| Data quality | Great Expectations, reported through a Telegram bot |
-| Source control | Fabric Git integration for notebooks and the report |
+| Platform | <img src="https://api.iconify.design/selfhst/microsoft.svg" height="14" alt=""> **Microsoft Fabric** — OneLake, Delta Lake, a star schema in the T-SQL warehouse, Direct Lake semantic model |
+| Ingestion and ETL | <img src="https://api.iconify.design/devicon/apachespark.svg" height="14" alt=""> **PySpark** notebooks, Data Factory pipelines, Dataflows Gen2, `boto3` |
+| BI | <img src="https://api.iconify.design/logos/microsoft-power-bi.svg" height="14" alt=""> **Power BI** — four pages, DAX measures, Row-Level Security, Azure Maps |
+| Infrastructure | <img src="https://api.iconify.design/logos/terraform-icon.svg" height="14" alt=""> **Terraform** for the workspace; <img src="https://api.iconify.design/logos/docker-icon.svg" height="14" alt=""> **Docker Compose** running <img src="https://api.iconify.design/logos/influxdb-icon.svg" height="14" alt=""> InfluxDB, <img src="https://api.iconify.design/logos/grafana.svg" height="14" alt=""> Grafana and <img src="https://api.iconify.design/logos/python.svg" height="14" alt=""> a Python app |
+| Integrations | Great Expectations checks, <img src="https://api.iconify.design/logos/dropbox.svg" height="14" alt=""> **Dropbox** exports, <img src="https://api.iconify.design/selfhst/microsoft-power-automate.svg" height="14" alt=""> **Power Automate** fan-out |
+
+Notebooks and the report are version-controlled through Fabric Git integration.
 
 <details>
 <summary><strong>Running it</strong></summary>
