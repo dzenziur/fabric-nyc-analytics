@@ -1,9 +1,8 @@
-<h1 align="center">NYC Analytics</h1>
+# NYC Analytics
 
-<p align="center">
-  <strong>An end-to-end data platform on Microsoft Fabric, built to answer one question: does busier taxi traffic mean dirtier air in New York?</strong><br>
-  Five public sources arrive in different formats, on different schedules and at different grains, land in a medallion lakehouse, and come out as a four-page Power BI report over a star schema.
-</p>
+> ## Does busier taxi traffic mean dirtier air in New York?
+
+An end-to-end data platform on Microsoft Fabric built to answer that: five public sources, a medallion lakehouse, a star schema, and a four-page Power BI report.
 
 ---
 
